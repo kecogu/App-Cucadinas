@@ -1,0 +1,52 @@
+name: Compilar app iOS
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Preparar herramientas
+        run: |
+          brew install xcodegen
+          python3 -m pip install --break-system-packages pillow || python3 -m pip install pillow
+
+      - name: Dibujar icono y generar proyecto
+        run: |
+          python3 scripts/icono.py
+          xcodegen generate
+
+      - name: Compilar (sin firmar)
+        run: |
+          set -o pipefail
+          xcodebuild -project Cucadinas.xcodeproj -scheme Cucadinas -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+
+      - name: Empaquetar .ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Cucadinas.app Payload/
+          zip -qry Cucadinas.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Cucadinas-ipa
+          path: Cucadinas.ipa
+
+      - name: Publicar versión
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Cucadinas 1.0 (${{ github.run_number }})
+          body: Descarga **Cucadinas.ipa** e instálala en el iPhone con Sideloadly (ver README).
+          files: Cucadinas.ipa
