@@ -21,3 +21,7 @@ Cada vez que se sube un cambio a este repositorio, GitHub compila la app sola y 
 Con un Apple ID gratuito la firma dura **7 días**: antes de que caduque, vuelve a abrir Sideloadly con el iPhone conectado y pulsa Start con el mismo `.ipa`. **Los datos no se pierden** al reinstalar mientras el identificador de la app sea el mismo.
 
 Aun así, haz de vez en cuando una **copia de seguridad** (Stock → ⋯ → Guardar copia) y guárdala en Archivos o iCloud Drive.
+
+## Si la compilación falla
+
+En la pestaña **Actions**, abre la ejecución en rojo y pulsa **Re-run jobs**. Si el error es «The job was not acquired by Runner», no es un fallo de la app: GitHub no tenía un Mac libre en ese momento.
