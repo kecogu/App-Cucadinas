@@ -447,11 +447,10 @@ struct Insignia: View {
 
 struct Logo: View {
     var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(Color.teja).frame(width: 10, height: 10)
-            Circle().fill(Color.azul).frame(width: 10, height: 10)
-            Circle().fill(Color.amarillo).frame(width: 10, height: 10)
-            Text("Cucadinas").font(.system(.title3, design: .rounded).weight(.semibold)).foregroundColor(.tinta)
-        }
+        Image("Logo")
+            .resizable()
+            .scaledToFit()
+            .frame(height: 30)
+            .accessibilityLabel("Cucadinas")
     }
 }
