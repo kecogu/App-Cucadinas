@@ -4,6 +4,14 @@ import UniformTypeIdentifiers
 enum FiltroStock: String, CaseIterable, Identifiable {
     case todo = "Todo", agotado = "Agotado", pocos = "1 o 2", hay = "Con stock"
     var id: String { rawValue }
+    func etiqueta(_ n: Int) -> String {
+        switch self {
+        case .todo: return ""
+        case .agotado: return n == 1 ? "1 agotado" : "\(n) agotados"
+        case .pocos: return n == 1 ? "1 con poco" : "\(n) con poco"
+        case .hay: return n == 1 ? "1 modelo" : "\(n) modelos"
+        }
+    }
     func cumple(_ q: Int?) -> Bool {
         switch self {
         case .todo: return true
@@ -69,7 +77,16 @@ struct StockView: View {
                         HStack {
                             Text(p.nombre).fontWeight(.bold).foregroundColor(.tinta)
                             Spacer()
-                            Insignia(quedan: store.totalQuedan(p))
+                            if filtro == .todo {
+                                Insignia(quedan: store.totalQuedan(p))
+                            } else {
+                                let n = p.modelos.filter { filtro.cumple(store.quedan(p, $0)) }.count
+                                Text(filtro.etiqueta(n))
+                                    .font(.system(.subheadline, design: .rounded).weight(.bold))
+                                    .foregroundColor(.tinta)
+                                    .padding(.horizontal, 10).padding(.vertical, 4)
+                                    .background(Capsule().fill(filtro == .agotado ? Color.agotadoBg : filtro == .pocos ? Color.pocoBg : Color.okBg))
+                            }
                         }
                     }
                     .listRowBackground(Color.tarjeta)
