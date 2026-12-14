@@ -15,13 +15,16 @@ func colorEstado(_ e: String) -> Color {
 /// Resultado económico de un mercado del calendario.
 struct Balance {
     let ventas: Double
+    let materiales: Double
     let uds: Int
     let gastos: Double
-    var neto: Double { ventas - gastos }
+    var neto: Double { ventas - materiales - gastos }
 
     init(store: Store, evento e: Evento) {
         let vs = e.mercado.isEmpty ? [] : store.ventas.filter { $0.mercado == e.mercado }
-        ventas = vs.reduce(0.0) { $0 + $1.total }
+        let n = store.neto(vs)
+        ventas = n.bruto
+        materiales = n.coste
         uds = vs.reduce(0) { $0 + $1.uds }
         gastos = e.coste + e.gastos
     }
@@ -329,6 +332,7 @@ struct EditarEvento: View {
                         }
                         .disabled(mercadoActual == e.mercado)
                         LabeledContent("Vendido", value: "\(dinero(b.ventas, oculto: ocultar)) · \(b.uds) uds")
+                        if b.materiales > 0 { LabeledContent("Coste de lo vendido", value: dinero(b.materiales, oculto: ocultar)) }
                         LabeledContent("Puesto y gastos", value: dinero(b.gastos, oculto: ocultar))
                         LabeledContent("Ganancia", value: dinero(b.neto, oculto: ocultar))
                             .fontWeight(.bold)

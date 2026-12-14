@@ -15,8 +15,9 @@ struct VenderView: View {
     }
     private var lista: [Producto] {
         let q = Fmt.slug(busqueda)
-        if busqueda.trimmingCharacters(in: .whitespaces).isEmpty { return store.productos }
-        return store.productos.filter { p in
+        let activos = store.productos.filter { !$0.estaArchivado }
+        if busqueda.trimmingCharacters(in: .whitespaces).isEmpty { return activos }
+        return activos.filter { p in
             Fmt.slug(p.nombre + " " + p.modelos.map(\.nombre).joined(separator: " ")).contains(q)
         }
     }
@@ -87,6 +88,7 @@ struct VenderView: View {
         let total = vs.reduce(0) { $0 + $1.total }
         let uds = vs.reduce(0) { $0 + $1.uds }
         let tarjeta = vs.filter(\.tarjeta).reduce(0) { $0 + $1.total }
+        let neto = store.neto(vs).neto
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -98,7 +100,7 @@ struct VenderView: View {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("Todo el mercado").font(.footnote.weight(.bold)).opacity(0.9)
                     Text(dinero(total, oculto: ocultar)).font(.system(size: 24, weight: .semibold, design: .rounded))
-                    Text("\(uds) uds").font(.footnote.weight(.bold)).opacity(0.9)
+                    Text("\(uds) uds · neto \(dinero(neto, oculto: ocultar))").font(.footnote.weight(.bold)).opacity(0.9)
                 }
             }
             HStack(spacing: 16) {
