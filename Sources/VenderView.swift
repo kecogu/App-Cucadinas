@@ -92,7 +92,7 @@ struct VenderView: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Hoy, \(Fmt.diaBonito(hoy))").font(.footnote.weight(.bold)).opacity(0.9)
+                    Text("Bruto de hoy, \(Fmt.diaBonito(hoy))").font(.footnote.weight(.bold)).opacity(0.9)
                     Text(dinero(totalHoy, oculto: ocultar)).font(.system(size: 44, weight: .semibold, design: .rounded))
                         .minimumScaleFactor(0.6).lineLimit(1)
                 }
@@ -100,7 +100,8 @@ struct VenderView: View {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("Todo el mercado").font(.footnote.weight(.bold)).opacity(0.9)
                     Text(dinero(total, oculto: ocultar)).font(.system(size: 24, weight: .semibold, design: .rounded))
-                    Text("\(uds) uds · neto \(dinero(neto, oculto: ocultar))").font(.footnote.weight(.bold)).opacity(0.9)
+                    Text("bruto · \(uds) uds").font(.caption.weight(.bold)).opacity(0.9)
+                    Text("Neto \(dinero(neto, oculto: ocultar))").font(.footnote.weight(.bold))
                 }
             }
             HStack(spacing: 16) {

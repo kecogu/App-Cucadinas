@@ -103,8 +103,10 @@ struct CalendarioView: View {
                     } footer: {
                         if !ocultar {
                             Text(anuales.keys.sorted(by: >).map { (anio: String) -> String in
-                                let n = (anuales[anio] ?? []).reduce(0.0) { $0 + Balance(store: store, evento: $1).neto }
-                                return "\(anio): \(Fmt.eur(n)) de ganancia tras pagar puestos y gastos"
+                                let bs = (anuales[anio] ?? []).map { Balance(store: store, evento: $0) }
+                                let bruto = bs.reduce(0.0) { $0 + $1.ventas }
+                                let neto = bs.reduce(0.0) { $0 + $1.neto }
+                                return "\(anio): bruto \(Fmt.eur(bruto)) · neto \(Fmt.eur(neto)) (tras coste, puestos y gastos)"
                             }.joined(separator: "\n"))
                         }
                     }
@@ -166,7 +168,7 @@ struct CalendarioView: View {
                         if max(e.fin, e.inicio) < hoy {
                             let b = Balance(store: store, evento: e)
                             if b.ventas > 0 || b.gastos > 0 {
-                                Text("ganaste \(dinero(b.neto, oculto: ocultar))").font(.caption.weight(.semibold))
+                                Text("bruto \(dinero(b.ventas, oculto: ocultar)) · neto \(dinero(b.neto, oculto: ocultar))").font(.caption.weight(.semibold))
                                     .foregroundColor(b.neto < 0 ? .red : .suave)
                             }
                         } else {
@@ -331,10 +333,10 @@ struct EditarEvento: View {
                                   systemImage: mercadoActual == e.mercado ? "checkmark.circle.fill" : "bag")
                         }
                         .disabled(mercadoActual == e.mercado)
-                        LabeledContent("Vendido", value: "\(dinero(b.ventas, oculto: ocultar)) · \(b.uds) uds")
+                        LabeledContent("Bruto", value: "\(dinero(b.ventas, oculto: ocultar)) · \(b.uds) uds")
                         if b.materiales > 0 { LabeledContent("Coste de lo vendido", value: dinero(b.materiales, oculto: ocultar)) }
                         LabeledContent("Puesto y gastos", value: dinero(b.gastos, oculto: ocultar))
-                        LabeledContent("Ganancia", value: dinero(b.neto, oculto: ocultar))
+                        LabeledContent("Neto", value: dinero(b.neto, oculto: ocultar))
                             .fontWeight(.bold)
                             .foregroundColor(b.neto < 0 ? .red : .tinta)
                     }
