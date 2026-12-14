@@ -37,10 +37,43 @@ struct Venta: Codable, Identifiable, Hashable {
     var historica: Bool
 }
 
+struct CompraMaterial: Codable, Identifiable, Hashable {
+    var id: String
+    var nombre: String       // qué es (p. ej. Pana rosa, cremalleras 20 cm)
+    var tipo: String         // Tela, Cremalleras, Hilos…
+    var proveedor: String
+    var fecha: String        // yyyy-MM-dd
+    var cantidad: Double?
+    var unidad: String       // m, uds, rollos, g…
+    var ancho: Double?       // ancho en cm (telas)
+    var medidas: String      // texto libre
+    var precio: Double       // total pagado
+    var notas: String
+
+    var precioUnidad: Double? {
+        guard let c = cantidad, c > 0 else { return nil }
+        return precio / c
+    }
+}
+
 struct Datos: Codable {
     var productos: [Producto]
     var mercados: [Mercado]
     var ventas: [Venta]
+    var materiales: [CompraMaterial] = []
+
+    init(productos: [Producto], mercados: [Mercado], ventas: [Venta], materiales: [CompraMaterial] = []) {
+        self.productos = productos; self.mercados = mercados; self.ventas = ventas; self.materiales = materiales
+    }
+
+    // Las copias antiguas no tienen materiales: se leen igual.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        productos = try c.decode([Producto].self, forKey: .productos)
+        mercados = try c.decode([Mercado].self, forKey: .mercados)
+        ventas = try c.decode([Venta].self, forKey: .ventas)
+        materiales = try c.decodeIfPresent([CompraMaterial].self, forKey: .materiales) ?? []
+    }
 }
 
 // MARK: - Utilidades
@@ -108,6 +141,7 @@ final class Store: ObservableObject {
     @Published var productos: [Producto] = []
     @Published var mercados: [Mercado] = []
     @Published var ventas: [Venta] = []
+    @Published var materiales: [CompraMaterial] = []
     @Published var error: String?
 
     private var url: URL {
@@ -163,11 +197,12 @@ final class Store: ObservableObject {
         productos = d.productos.sorted { ($0.orden, $0.nombre) < ($1.orden, $1.nombre) }
         mercados = d.mercados
         ventas = d.ventas
+        materiales = d.materiales
     }
 
     func guardar() {
         do {
-            let data = try JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas))
+            let data = try JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas, materiales: materiales))
             try data.write(to: url, options: .atomic)
         } catch {
             self.error = "No se pudieron guardar los datos: \(error.localizedDescription)"
@@ -177,7 +212,7 @@ final class Store: ObservableObject {
     // Copia de seguridad
     func exportarCopia() -> URL? {
         let f = FileManager.default.temporaryDirectory.appendingPathComponent("Cucadinas copia \(Fmt.hoy()).json")
-        guard let data = try? JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas)) else { return nil }
+        guard let data = try? JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas, materiales: materiales)) else { return nil }
         try? data.write(to: f, options: .atomic)
         return f
     }
@@ -207,13 +242,20 @@ final class Store: ObservableObject {
             ven += [campo(nombres[v.mercado] ?? v.mercado), v.fecha, campo(v.productoNombre), campo(v.modeloNombre),
                     String(v.uds), num(v.precio), num(v.total), v.tarjeta ? "Tarjeta" : "Efectivo"].joined(separator: ";") + "\n"
         }
+        var mat = "Fecha;Material;Tipo;Proveedor;Cantidad;Unidad;Ancho (cm);Medidas;Precio;Precio por unidad;Notas\n"
+        for t in materiales.sorted(by: { $0.fecha < $1.fecha }) {
+            mat += [t.fecha, campo(t.nombre), campo(t.tipo), campo(t.proveedor), t.cantidad.map(num) ?? "", campo(t.unidad),
+                    t.ancho.map(num) ?? "", campo(t.medidas), num(t.precio), t.precioUnidad.map(num) ?? "", campo(t.notas)].joined(separator: ";") + "\n"
+        }
         let dir = FileManager.default.temporaryDirectory
         let a = dir.appendingPathComponent("Cucadinas inventario \(Fmt.hoy()).csv")
         let b = dir.appendingPathComponent("Cucadinas ventas \(Fmt.hoy()).csv")
+        let c = dir.appendingPathComponent("Cucadinas materiales \(Fmt.hoy()).csv")
         // BOM para que Excel lea bien las tildes
         try? ("\u{FEFF}" + inv).write(to: a, atomically: true, encoding: .utf8)
         try? ("\u{FEFF}" + ven).write(to: b, atomically: true, encoding: .utf8)
-        return [a, b]
+        try? ("\u{FEFF}" + mat).write(to: c, atomically: true, encoding: .utf8)
+        return [a, b, c]
     }
 
     // MARK: Cálculos
@@ -281,6 +323,18 @@ final class Store: ObservableObject {
         } else {
             productos.append(p)
         }
+        guardar()
+    }
+
+    func guardarMaterial(_ t: CompraMaterial) {
+        var t = t
+        if t.id.isEmpty { t.id = UUID().uuidString }
+        if let i = materiales.firstIndex(where: { $0.id == t.id }) { materiales[i] = t } else { materiales.append(t) }
+        guardar()
+    }
+
+    func borrarMaterial(_ t: CompraMaterial) {
+        materiales.removeAll { $0.id == t.id }
         guardar()
     }
 
