@@ -40,6 +40,16 @@ struct MaterialesView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    NavigationLink {
+                        CostesView()
+                    } label: {
+                        Label("Calculadora de costes por pieza", systemImage: "function")
+                            .fontWeight(.semibold).foregroundColor(.tinta)
+                    }
+                }
+                .listRowBackground(Color.tarjeta)
+
                 if store.materiales.isEmpty {
                     Section {
                         VStack(alignment: .leading, spacing: 8) {
