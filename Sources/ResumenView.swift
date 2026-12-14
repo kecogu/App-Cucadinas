@@ -31,6 +31,13 @@ struct FilaProducto: Identifiable {
     let quedan: Int?
 }
 
+struct BarraMercado: Identifiable {
+    let id: String
+    let nombre: String
+    let tipo: String
+    let valor: Double
+}
+
 /// Importe en euros, o puntos si está activado «ocultar importes».
 func dinero(_ n: Double, oculto: Bool) -> String { oculto ? "••• €" : Fmt.eur(n) }
 
@@ -148,7 +155,8 @@ struct ResumenView: View {
                                         }
                                     }
                                     .frame(height: 10)
-                                    Text("\(m.uds) uds · neto \(dinero(m.neto, oculto: ocultar)) · \(Fmt.diaBonito(m.ultimo))").font(.footnote).foregroundColor(.suave)
+                                    Text("Bruto \(dinero(m.total, oculto: ocultar)) · Neto \(dinero(m.neto, oculto: ocultar))").font(.footnote.weight(.semibold)).foregroundColor(.tinta)
+                                    Text("\(m.uds) uds · \(Fmt.diaBonito(m.ultimo))").font(.footnote).foregroundColor(.suave)
                                 }
                                 .padding(.vertical, 9).padding(.horizontal, 14)
                             }
@@ -257,32 +265,34 @@ struct ResumenView: View {
     @ViewBuilder
     private func grafica(_ rs: [ResumenMercado]) -> some View {
         let crono = rs.sorted { $0.primero < $1.primero }
-        let anios = Array(Set(crono.map { String($0.primero.prefix(4)) })).sorted()
-        let paleta: [Color] = [.azul, .amarillo, .teja, .rosa]
-        let colores = anios.indices.map { paleta[$0 % paleta.count] }
+        let barras: [BarraMercado] = metrica == .uds
+            ? crono.map { BarraMercado(id: $0.id + "|u", nombre: $0.nombre, tipo: "Unidades", valor: Double($0.uds)) }
+            : crono.flatMap { [BarraMercado(id: $0.id + "|b", nombre: $0.nombre, tipo: "Bruto", valor: $0.total),
+                               BarraMercado(id: $0.id + "|n", nombre: $0.nombre, tipo: "Neto", valor: $0.neto)] }
         let sinCifras = ocultar && metrica != .uds
         VStack(alignment: .leading, spacing: 8) {
             Text("Ordenados por fecha, del más antiguo al más reciente")
                 .font(.footnote).foregroundColor(.suave)
-            Chart(crono) { m in
+            Chart(barras) { b in
                 BarMark(
-                    x: .value(metrica.rawValue, valor(m)),
-                    y: .value("Mercado", m.nombre)
+                    x: .value(metrica == .uds ? "Unidades" : "€", b.valor),
+                    y: .value("Mercado", b.nombre)
                 )
-                .foregroundStyle(by: .value("Año", String(m.primero.prefix(4))))
+                .foregroundStyle(by: .value("Tipo", b.tipo))
+                .position(by: .value("Tipo", b.tipo))
                 .cornerRadius(4)
                 .annotation(position: .trailing) {
                     if !sinCifras {
-                        Text(metrica == .uds ? "\(m.uds)" : Fmt.eur(valor(m)))
+                        Text(b.tipo == "Unidades" ? numero(b.valor) : Fmt.eur(b.valor))
                             .font(.caption2.weight(.semibold))
                             .foregroundColor(.suave)
                     }
                 }
             }
-            .chartForegroundStyleScale(domain: anios, range: colores)
+            .chartForegroundStyleScale(domain: ["Bruto", "Neto", "Unidades"], range: [Color.teja, Color.azul, Color.amarillo])
             .chartXAxis(sinCifras ? .hidden : .automatic)
             .chartLegend(position: .bottom)
-            .frame(height: CGFloat(crono.count) * 34 + 50)
+            .frame(height: CGFloat(crono.count) * (metrica == .uds ? 34 : 52) + 50)
         }
     }
 
