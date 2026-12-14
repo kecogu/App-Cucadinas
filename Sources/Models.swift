@@ -77,15 +77,30 @@ struct Patron: Codable, Identifiable, Hashable {
     var notas: String
 }
 
+struct Evento: Codable, Identifiable, Hashable {
+    var id: String
+    var nombre: String
+    var lugar: String
+    var inicio: String       // yyyy-MM-dd
+    var fin: String          // yyyy-MM-dd
+    var horario: String
+    var estado: String       // Idea, Solicitado, Confirmado, Pagado, Descartado
+    var coste: Double        // precio del puesto
+    var gastos: Double       // gasolina, comida, alojamiento…
+    var mercado: String      // id del mercado donde se apuntan las ventas
+    var notas: String
+}
+
 struct Datos: Codable {
     var productos: [Producto]
     var mercados: [Mercado]
     var ventas: [Venta]
     var materiales: [CompraMaterial] = []
     var patrones: [Patron] = []
+    var eventos: [Evento] = []
 
-    init(productos: [Producto], mercados: [Mercado], ventas: [Venta], materiales: [CompraMaterial] = [], patrones: [Patron] = []) {
-        self.productos = productos; self.mercados = mercados; self.ventas = ventas; self.materiales = materiales; self.patrones = patrones
+    init(productos: [Producto], mercados: [Mercado], ventas: [Venta], materiales: [CompraMaterial] = [], patrones: [Patron] = [], eventos: [Evento] = []) {
+        self.productos = productos; self.mercados = mercados; self.ventas = ventas; self.materiales = materiales; self.patrones = patrones; self.eventos = eventos
     }
 
     // Las copias antiguas no tienen materiales: se leen igual.
@@ -96,6 +111,7 @@ struct Datos: Codable {
         ventas = try c.decode([Venta].self, forKey: .ventas)
         materiales = try c.decodeIfPresent([CompraMaterial].self, forKey: .materiales) ?? []
         patrones = try c.decodeIfPresent([Patron].self, forKey: .patrones) ?? []
+        eventos = try c.decodeIfPresent([Evento].self, forKey: .eventos) ?? []
     }
 }
 
@@ -166,6 +182,7 @@ final class Store: ObservableObject {
     @Published var ventas: [Venta] = []
     @Published var materiales: [CompraMaterial] = []
     @Published var patrones: [Patron] = []
+    @Published var eventos: [Evento] = []
     @Published var error: String?
 
     private var url: URL {
@@ -223,11 +240,12 @@ final class Store: ObservableObject {
         ventas = d.ventas
         materiales = d.materiales
         patrones = d.patrones
+        eventos = d.eventos
     }
 
     func guardar() {
         do {
-            let data = try JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas, materiales: materiales, patrones: patrones))
+            let data = try JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas, materiales: materiales, patrones: patrones, eventos: eventos))
             try data.write(to: url, options: .atomic)
         } catch {
             self.error = "No se pudieron guardar los datos: \(error.localizedDescription)"
@@ -237,7 +255,7 @@ final class Store: ObservableObject {
     // Copia de seguridad
     func exportarCopia() -> URL? {
         let f = FileManager.default.temporaryDirectory.appendingPathComponent("Cucadinas copia \(Fmt.hoy()).json")
-        guard let data = try? JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas, materiales: materiales, patrones: patrones)) else { return nil }
+        guard let data = try? JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas, materiales: materiales, patrones: patrones, eventos: eventos)) else { return nil }
         try? data.write(to: f, options: .atomic)
         return f
     }
@@ -372,6 +390,18 @@ final class Store: ObservableObject {
 
     func borrarPatron(_ p: Patron) {
         patrones.removeAll { $0.id == p.id }
+        guardar()
+    }
+
+    func guardarEvento(_ e: Evento) {
+        var e = e
+        if e.id.isEmpty { e.id = UUID().uuidString }
+        if let i = eventos.firstIndex(where: { $0.id == e.id }) { eventos[i] = e } else { eventos.append(e) }
+        guardar()
+    }
+
+    func borrarEvento(_ e: Evento) {
+        eventos.removeAll { $0.id == e.id }
         guardar()
     }
 

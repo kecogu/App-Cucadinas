@@ -15,6 +15,8 @@ struct CucadinasApp: App {
                     .tabItem { Label("Resumen", systemImage: "chart.bar") }
                 MaterialesView()
                     .tabItem { Label("Materiales", systemImage: "scissors") }
+                CalendarioView()
+                    .tabItem { Label("Calendario", systemImage: "calendar") }
             }
             .tint(.teja)
             .environmentObject(store)
