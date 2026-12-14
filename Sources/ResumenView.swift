@@ -1,15 +1,22 @@
 import SwiftUI
+import Charts
 
 struct ResumenMercado: Identifiable, Hashable {
     let id: String
     let nombre: String
     let total: Double
     let uds: Int
+    let primero: String
     let ultimo: String
 }
 
 enum OrdenProductos: String, CaseIterable, Identifiable {
     case eur = "Más €", uds = "Más uds", flojos = "No salen"
+    var id: String { rawValue }
+}
+
+enum Metrica: String, CaseIterable, Identifiable {
+    case eur = "Facturado", uds = "Unidades"
     var id: String { rawValue }
 }
 
@@ -22,32 +29,43 @@ struct FilaProducto: Identifiable {
     let quedan: Int?
 }
 
+/// Importe en euros, o puntos si está activado «ocultar importes».
+func dinero(_ n: Double, oculto: Bool) -> String { oculto ? "••• €" : Fmt.eur(n) }
+
 struct ResumenView: View {
     @EnvironmentObject var store: Store
+    @AppStorage("ocultarEuros") private var ocultar = false
     @State private var orden: OrdenProductos = .eur
+    @State private var metrica: Metrica = .eur
 
     private var resumen: [ResumenMercado] {
         let grupos = Dictionary(grouping: store.ventas, by: \.mercado)
         return store.mercados.compactMap { m in
             let vs = grupos[m.id] ?? []
             if vs.isEmpty { return nil }
+            let fechas = vs.map(\.fecha).filter { !$0.isEmpty }
             return ResumenMercado(id: m.id, nombre: m.nombre, total: vs.reduce(0) { $0 + $1.total },
-                                  uds: vs.reduce(0) { $0 + $1.uds }, ultimo: vs.map(\.fecha).max() ?? m.creado)
+                                  uds: vs.reduce(0) { $0 + $1.uds },
+                                  primero: fechas.min() ?? m.creado, ultimo: fechas.max() ?? m.creado)
         }
         .sorted { $0.total > $1.total }
     }
 
-    private var filas: [FilaProducto] {
+    private var todasLasFilas: [FilaProducto] {
         var uds: [String: Int] = [:], tot: [String: Double] = [:], mk: [String: Set<String>] = [:]
         for v in store.ventas {
             uds[v.producto, default: 0] += v.uds
             tot[v.producto, default: 0] += v.total
             mk[v.producto, default: []].insert(v.mercado)
         }
-        var r = store.productos.map { p in
+        return store.productos.map { p in
             FilaProducto(id: p.id, nombre: p.nombre, uds: uds[p.id] ?? 0, total: tot[p.id] ?? 0,
                          mercados: mk[p.id]?.count ?? 0, quedan: store.totalQuedan(p))
         }
+    }
+
+    private var filas: [FilaProducto] {
+        var r = todasLasFilas
         switch orden {
         case .eur: r.sort { $0.total > $1.total }
         case .uds: r.sort { $0.uds > $1.uds }
@@ -64,12 +82,29 @@ struct ResumenView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     let rs = resumen
                     HStack(spacing: 8) {
-                        kpi("Facturado", Fmt.eur(rs.reduce(0) { $0 + $1.total }))
+                        kpi("Facturado", dinero(rs.reduce(0) { $0 + $1.total }, oculto: ocultar))
                         kpi("Unidades", "\(rs.reduce(0) { $0 + $1.uds })")
                         kpi("Mercados", "\(rs.count)")
                     }
 
-                    Text("Por mercado").font(.system(.title3, design: .rounded).weight(.semibold)).padding(.top, 6)
+                    Picker("Medir por", selection: $metrica) {
+                        ForEach(Metrica.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.top, 4)
+
+                    titulo("Podio de productos")
+                    podio
+                        .padding(14)
+                        .background(RoundedRectangle(cornerRadius: 16).fill(Color.tarjeta))
+
+                    titulo("Comparativa de mercados")
+                    grafica(rs)
+                        .padding(14)
+                        .background(RoundedRectangle(cornerRadius: 16).fill(Color.tarjeta))
+
+                    titulo("Por mercado")
+                    Text("Toca uno para ver el detalle").font(.footnote).foregroundColor(.suave).padding(.top, -10)
                     let maximo = max(rs.first?.total ?? 1, 1)
                     VStack(spacing: 0) {
                         ForEach(Array(rs.enumerated()), id: \.element.id) { i, m in
@@ -78,7 +113,7 @@ struct ResumenView: View {
                                     HStack {
                                         Text(m.nombre).fontWeight(.semibold).foregroundColor(.tinta).multilineTextAlignment(.leading)
                                         Spacer()
-                                        Text(Fmt.eur(m.total)).fontWeight(.bold).foregroundColor(.tinta)
+                                        Text(dinero(m.total, oculto: ocultar)).fontWeight(.bold).foregroundColor(.tinta)
                                     }
                                     GeometryReader { g in
                                         ZStack(alignment: .leading) {
@@ -98,7 +133,7 @@ struct ResumenView: View {
                     }
                     .background(RoundedRectangle(cornerRadius: 16).fill(Color.tarjeta))
 
-                    Text("Por producto").font(.system(.title3, design: .rounded).weight(.semibold)).padding(.top, 6)
+                    titulo("Por producto")
                     Picker("Orden", selection: $orden) {
                         ForEach(OrdenProductos.allCases) { Text($0.rawValue).tag($0) }
                     }
@@ -125,7 +160,7 @@ struct ResumenView: View {
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 Text("\(f.uds)").frame(width: 40, alignment: .trailing)
-                                Text(Fmt.eur(f.total)).frame(width: 70, alignment: .trailing)
+                                Text(dinero(f.total, oculto: ocultar)).frame(width: 70, alignment: .trailing)
                                 Text("\(f.mercados)").frame(width: 44, alignment: .trailing)
                                 Text(f.quedan.map(String.init) ?? "–").frame(width: 56, alignment: .trailing)
                             }
@@ -143,8 +178,91 @@ struct ResumenView: View {
             }
             .background(Color.fondo.ignoresSafeArea())
             .navigationTitle("Resumen")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button { ocultar.toggle() } label: {
+                        Image(systemName: ocultar ? "eye.slash" : "eye")
+                    }
+                    .accessibilityLabel(ocultar ? "Mostrar importes" : "Ocultar importes")
+                }
+            }
             .navigationDestination(for: ResumenMercado.self) { m in DetalleMercado(mercado: m).environmentObject(store) }
         }
+    }
+
+    // MARK: Podio
+
+    private var podio: some View {
+        let top: [FilaProducto] = Array(todasLasFilas
+            .filter { $0.uds > 0 }
+            .sorted { metrica == .eur ? $0.total > $1.total : $0.uds > $1.uds }
+            .prefix(3))
+        let colores: [Color] = [.teja, .azul, .amarillo]
+        let alturas: [CGFloat] = [120, 88, 64]
+        let posiciones = [1, 0, 2].filter { $0 < top.count }
+        return HStack(alignment: .bottom, spacing: 8) {
+            ForEach(posiciones, id: \.self) { i in
+                let f = top[i]
+                VStack(spacing: 6) {
+                    Text(f.nombre)
+                        .font(.system(.footnote, design: .rounded).weight(.bold))
+                        .foregroundColor(.tinta)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.8)
+                    Text(metrica == .eur ? dinero(f.total, oculto: ocultar) : "\(f.uds) uds")
+                        .font(.caption.weight(.semibold))
+                        .foregroundColor(.suave)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12).fill(colores[i])
+                        Text("\(i + 1)")
+                            .font(.system(size: 34, weight: .bold, design: .rounded))
+                            .foregroundColor(.white)
+                    }
+                    .frame(height: alturas[i])
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: Gráfica
+
+    @ViewBuilder
+    private func grafica(_ rs: [ResumenMercado]) -> some View {
+        let crono = rs.sorted { $0.primero < $1.primero }
+        let anios = Array(Set(crono.map { String($0.primero.prefix(4)) })).sorted()
+        let paleta: [Color] = [.azul, .amarillo, .teja, .rosa]
+        let colores = anios.indices.map { paleta[$0 % paleta.count] }
+        let sinCifras = ocultar && metrica == .eur
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Ordenados por fecha, del más antiguo al más reciente")
+                .font(.footnote).foregroundColor(.suave)
+            Chart(crono) { m in
+                BarMark(
+                    x: .value(metrica.rawValue, metrica == .eur ? m.total : Double(m.uds)),
+                    y: .value("Mercado", m.nombre)
+                )
+                .foregroundStyle(by: .value("Año", String(m.primero.prefix(4))))
+                .cornerRadius(4)
+                .annotation(position: .trailing) {
+                    if !sinCifras {
+                        Text(metrica == .eur ? Fmt.eur(m.total) : "\(m.uds)")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(.suave)
+                    }
+                }
+            }
+            .chartForegroundStyleScale(domain: anios, range: colores)
+            .chartXAxis(sinCifras ? .hidden : .automatic)
+            .chartLegend(position: .bottom)
+            .frame(height: CGFloat(crono.count) * 34 + 50)
+        }
+    }
+
+    private func titulo(_ t: String) -> some View {
+        Text(t).font(.system(.title3, design: .rounded).weight(.semibold)).padding(.top, 6)
     }
 
     private func kpi(_ t: String, _ v: String) -> some View {
@@ -161,6 +279,7 @@ struct ResumenView: View {
 
 struct DetalleMercado: View {
     @EnvironmentObject var store: Store
+    @AppStorage("ocultarEuros") private var ocultar = false
     let mercado: ResumenMercado
 
     var body: some View {
@@ -178,13 +297,13 @@ struct DetalleMercado: View {
 
         List {
             Section {
-                LabeledContent("Total", value: Fmt.eur(mercado.total))
+                LabeledContent("Total", value: dinero(mercado.total, oculto: ocultar))
                 LabeledContent("Unidades", value: "\(mercado.uds)")
-                LabeledContent("Con tarjeta", value: Fmt.eur(tarjeta))
+                LabeledContent("Con tarjeta", value: dinero(tarjeta, oculto: ocultar))
             }
             Section("Por día") {
                 ForEach(dias, id: \.0) { d in
-                    LabeledContent(d.0.isEmpty ? "sin fecha" : Fmt.diaBonito(d.0), value: Fmt.eur(d.1))
+                    LabeledContent(d.0.isEmpty ? "sin fecha" : Fmt.diaBonito(d.0), value: dinero(d.1, oculto: ocultar))
                 }
             }
             Section("Lo más vendido") {
@@ -193,12 +312,20 @@ struct DetalleMercado: View {
                         Text(store.producto(p.0)?.nombre ?? p.1)
                         Spacer()
                         Text("\(p.2) uds").foregroundColor(.suave)
-                        Text(Fmt.eur(p.3)).fontWeight(.bold).frame(minWidth: 70, alignment: .trailing)
+                        Text(dinero(p.3, oculto: ocultar)).fontWeight(.bold).frame(minWidth: 70, alignment: .trailing)
                     }
                 }
             }
         }
         .navigationTitle(mercado.nombre)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button { ocultar.toggle() } label: {
+                    Image(systemName: ocultar ? "eye.slash" : "eye")
+                }
+                .accessibilityLabel(ocultar ? "Mostrar importes" : "Ocultar importes")
+            }
+        }
     }
 }
