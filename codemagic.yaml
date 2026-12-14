@@ -1,0 +1,36 @@
+workflows:
+  ios-sin-firmar:
+    name: Cucadinas (sin firmar)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: true
+      cancel_previous_builds: true
+    scripts:
+      - name: Preparar herramientas
+        script: |
+          brew install xcodegen
+          python3 -m pip install --break-system-packages pillow || python3 -m pip install pillow
+      - name: Dibujar icono y generar proyecto
+        script: |
+          python3 scripts/icono.py
+          xcodegen generate
+      - name: Compilar (sin firmar)
+        script: |
+          set -o pipefail
+          xcodebuild -project Cucadinas.xcodeproj -scheme Cucadinas -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CURRENT_PROJECT_VERSION=${BUILD_NUMBER:-1} \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Empaquetar .ipa
+        script: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Cucadinas.app Payload/
+          zip -qry Cucadinas.ipa Payload
+    artifacts:
+      - Cucadinas.ipa
