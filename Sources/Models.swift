@@ -6,6 +6,7 @@ struct Modelo: Codable, Identifiable, Hashable {
     var nombre: String
     var precio: Double
     var stock: Int?          // nil = no se controla el stock
+    var coste: Double? = nil // precio de coste por unidad (materiales)
 }
 
 struct Producto: Codable, Identifiable, Hashable {
@@ -13,6 +14,9 @@ struct Producto: Codable, Identifiable, Hashable {
     var nombre: String
     var orden: Int
     var modelos: [Modelo]
+    var archivado: Bool? = nil   // no sale en Vender (de temporada o en pausa)
+
+    var estaArchivado: Bool { archivado ?? false }
 }
 
 struct Mercado: Codable, Identifiable, Hashable {
@@ -35,6 +39,7 @@ struct Venta: Codable, Identifiable, Hashable {
     var tarjeta: Bool
     var creado: Double       // segundos desde 1970
     var historica: Bool
+    var coste: Double? = nil // coste por unidad cuando se vendió
 }
 
 struct CompraMaterial: Codable, Identifiable, Hashable {
@@ -70,6 +75,7 @@ struct Patron: Codable, Identifiable, Hashable {
     var id: String
     var nombre: String
     var producto: String     // id del producto que se vende (opcional)
+    var modelo: String? = nil // modelo concreto; nil o vacío = todos
     var piezas: [Pieza]
     var minutos: Double?     // tiempo de trabajo
     var extra: Double        // otros gastos (etiqueta, bolsa…)
@@ -91,6 +97,15 @@ struct Evento: Codable, Identifiable, Hashable {
     var notas: String
 }
 
+struct Idea: Codable, Identifiable, Hashable {
+    var id: String
+    var nombre: String
+    var notas: String
+    var estado: String       // Idea, Probando, Incorporada, Descartada
+    var fecha: String        // yyyy-MM-dd
+    var precio: Double?      // precio de venta pensado
+}
+
 struct Datos: Codable {
     var productos: [Producto]
     var mercados: [Mercado]
@@ -98,9 +113,10 @@ struct Datos: Codable {
     var materiales: [CompraMaterial] = []
     var patrones: [Patron] = []
     var eventos: [Evento] = []
+    var ideas: [Idea] = []
 
-    init(productos: [Producto], mercados: [Mercado], ventas: [Venta], materiales: [CompraMaterial] = [], patrones: [Patron] = [], eventos: [Evento] = []) {
-        self.productos = productos; self.mercados = mercados; self.ventas = ventas; self.materiales = materiales; self.patrones = patrones; self.eventos = eventos
+    init(productos: [Producto], mercados: [Mercado], ventas: [Venta], materiales: [CompraMaterial] = [], patrones: [Patron] = [], eventos: [Evento] = [], ideas: [Idea] = []) {
+        self.productos = productos; self.mercados = mercados; self.ventas = ventas; self.materiales = materiales; self.patrones = patrones; self.eventos = eventos; self.ideas = ideas
     }
 
     // Las copias antiguas no tienen materiales: se leen igual.
@@ -112,6 +128,7 @@ struct Datos: Codable {
         materiales = try c.decodeIfPresent([CompraMaterial].self, forKey: .materiales) ?? []
         patrones = try c.decodeIfPresent([Patron].self, forKey: .patrones) ?? []
         eventos = try c.decodeIfPresent([Evento].self, forKey: .eventos) ?? []
+        ideas = try c.decodeIfPresent([Idea].self, forKey: .ideas) ?? []
     }
 }
 
@@ -183,6 +200,7 @@ final class Store: ObservableObject {
     @Published var materiales: [CompraMaterial] = []
     @Published var patrones: [Patron] = []
     @Published var eventos: [Evento] = []
+    @Published var ideas: [Idea] = []
     @Published var error: String?
 
     private var url: URL {
@@ -241,11 +259,12 @@ final class Store: ObservableObject {
         materiales = d.materiales
         patrones = d.patrones
         eventos = d.eventos
+        ideas = d.ideas
     }
 
     func guardar() {
         do {
-            let data = try JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas, materiales: materiales, patrones: patrones, eventos: eventos))
+            let data = try JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas, materiales: materiales, patrones: patrones, eventos: eventos, ideas: ideas))
             try data.write(to: url, options: .atomic)
         } catch {
             self.error = "No se pudieron guardar los datos: \(error.localizedDescription)"
@@ -255,7 +274,7 @@ final class Store: ObservableObject {
     // Copia de seguridad
     func exportarCopia() -> URL? {
         let f = FileManager.default.temporaryDirectory.appendingPathComponent("Cucadinas copia \(Fmt.hoy()).json")
-        guard let data = try? JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas, materiales: materiales, patrones: patrones, eventos: eventos)) else { return nil }
+        guard let data = try? JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas, materiales: materiales, patrones: patrones, eventos: eventos, ideas: ideas)) else { return nil }
         try? data.write(to: f, options: .atomic)
         return f
     }
@@ -326,7 +345,8 @@ final class Store: ObservableObject {
         let v = Venta(id: UUID().uuidString, mercado: mercado, fecha: Fmt.hoy(), producto: p.id, modelo: m.id,
                       productoNombre: p.nombre, modeloNombre: m.nombre, uds: uds, precio: precio,
                       total: (Double(uds) * precio * 100).rounded() / 100, tarjeta: tarjeta,
-                      creado: Date().timeIntervalSince1970, historica: false)
+                      creado: Date().timeIntervalSince1970, historica: false,
+                      coste: costeModelo(p.id, m.id))
         ventas.append(v)
         guardar()
     }
@@ -362,6 +382,10 @@ final class Store: ObservableObject {
             }
         }
         if let i = productos.firstIndex(where: { $0.id == p.id }) {
+            // conservar el precio de coste de los modelos que ya existían
+            for j in p.modelos.indices where p.modelos[j].coste == nil {
+                p.modelos[j].coste = productos[i].modelos.first { $0.id == p.modelos[j].id }?.coste
+            }
             productos[i] = p
         } else {
             productos.append(p)
@@ -393,6 +417,35 @@ final class Store: ObservableObject {
         guardar()
     }
 
+    func archivar(_ pid: String, _ si: Bool) {
+        guard let i = productos.firstIndex(where: { $0.id == pid }) else { return }
+        productos[i].archivado = si ? true : nil
+        guardar()
+    }
+
+    func guardarIdea(_ d: Idea) {
+        var d = d
+        if d.id.isEmpty { d.id = UUID().uuidString }
+        if let i = ideas.firstIndex(where: { $0.id == d.id }) { ideas[i] = d } else { ideas.append(d) }
+        guardar()
+    }
+
+    func borrarIdea(_ d: Idea) {
+        ideas.removeAll { $0.id == d.id }
+        guardar()
+    }
+
+    /// Crea un producto nuevo a partir de una idea y la marca como incorporada.
+    func incorporar(_ d: Idea) {
+        let nombre = d.nombre.trimmingCharacters(in: .whitespaces)
+        let p = Producto(id: nuevoIdProducto(nombre), nombre: nombre, orden: (productos.map(\.orden).max() ?? 0) + 1,
+                         modelos: [Modelo(id: "general", nombre: "", precio: d.precio ?? 0, stock: 0)])
+        productos.append(p)
+        var d = d
+        d.estado = "Incorporada"
+        guardarIdea(d)
+    }
+
     func guardarEvento(_ e: Evento) {
         var e = e
         if e.id.isEmpty { e.id = UUID().uuidString }
@@ -403,6 +456,34 @@ final class Store: ObservableObject {
     func borrarEvento(_ e: Evento) {
         eventos.removeAll { $0.id == e.id }
         guardar()
+    }
+
+    // MARK: Costes y beneficio
+
+    func costeModelo(_ pid: String, _ mid: String) -> Double? {
+        producto(pid)?.modelos.first { $0.id == mid }?.coste
+    }
+
+    /// Pone el precio de coste a un modelo, o a todos los del producto si `mid` es nil o vacío.
+    func ponerCoste(_ pid: String, _ mid: String?, _ valor: Double?) {
+        guard let i = productos.firstIndex(where: { $0.id == pid }) else { return }
+        for j in productos[i].modelos.indices where (mid ?? "").isEmpty || productos[i].modelos[j].id == mid {
+            productos[i].modelos[j].coste = valor
+        }
+        guardar()
+    }
+
+    /// Coste por unidad de una venta: el que tenía al venderse o, si no, el actual del modelo.
+    func costeUnidad(_ v: Venta) -> Double? { v.coste ?? costeModelo(v.producto, v.modelo) }
+
+    /// Facturación neta (ventas menos coste de materiales) y cuántas ventas no tienen coste.
+    func neto(_ vs: [Venta]) -> (bruto: Double, coste: Double, neto: Double, sinCoste: Int) {
+        var b = 0.0, c = 0.0, sin = 0
+        for v in vs {
+            b += v.total
+            if let cu = costeUnidad(v) { c += cu * Double(v.uds) } else { sin += 1 }
+        }
+        return (b, c, b - c, sin)
     }
 
     func material(_ id: String) -> CompraMaterial? { materiales.first { $0.id == id } }
