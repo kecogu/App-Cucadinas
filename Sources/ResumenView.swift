@@ -5,6 +5,7 @@ struct ResumenMercado: Identifiable, Hashable {
     let id: String
     let nombre: String
     let total: Double
+    let neto: Double
     let uds: Int
     let primero: String
     let ultimo: String
@@ -16,7 +17,7 @@ enum OrdenProductos: String, CaseIterable, Identifiable {
 }
 
 enum Metrica: String, CaseIterable, Identifiable {
-    case eur = "Facturado", uds = "Unidades"
+    case eur = "Bruto", neto = "Neto", uds = "Unidades"
     var id: String { rawValue }
 }
 
@@ -25,6 +26,7 @@ struct FilaProducto: Identifiable {
     let nombre: String
     let uds: Int
     let total: Double
+    let neto: Double
     let mercados: Int
     let quedan: Int?
 }
@@ -44,7 +46,7 @@ struct ResumenView: View {
             let vs = grupos[m.id] ?? []
             if vs.isEmpty { return nil }
             let fechas = vs.map(\.fecha).filter { !$0.isEmpty }
-            return ResumenMercado(id: m.id, nombre: m.nombre, total: vs.reduce(0) { $0 + $1.total },
+            return ResumenMercado(id: m.id, nombre: m.nombre, total: vs.reduce(0) { $0 + $1.total }, neto: store.neto(vs).neto,
                                   uds: vs.reduce(0) { $0 + $1.uds },
                                   primero: fechas.min() ?? m.creado, ultimo: fechas.max() ?? m.creado)
         }
@@ -52,14 +54,15 @@ struct ResumenView: View {
     }
 
     private var todasLasFilas: [FilaProducto] {
-        var uds: [String: Int] = [:], tot: [String: Double] = [:], mk: [String: Set<String>] = [:]
+        var uds: [String: Int] = [:], tot: [String: Double] = [:], net: [String: Double] = [:], mk: [String: Set<String>] = [:]
         for v in store.ventas {
             uds[v.producto, default: 0] += v.uds
             tot[v.producto, default: 0] += v.total
+            net[v.producto, default: 0] += v.total - (store.costeUnidad(v) ?? 0) * Double(v.uds)
             mk[v.producto, default: []].insert(v.mercado)
         }
         return store.productos.map { p in
-            FilaProducto(id: p.id, nombre: p.nombre, uds: uds[p.id] ?? 0, total: tot[p.id] ?? 0,
+            FilaProducto(id: p.id, nombre: p.nombre, uds: uds[p.id] ?? 0, total: tot[p.id] ?? 0, neto: net[p.id] ?? 0,
                          mercados: mk[p.id]?.count ?? 0, quedan: store.totalQuedan(p))
         }
     }
@@ -81,11 +84,33 @@ struct ResumenView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     let rs = resumen
+                    let global = store.neto(store.ventas)
                     HStack(spacing: 8) {
-                        kpi("Facturado", dinero(rs.reduce(0) { $0 + $1.total }, oculto: ocultar))
+                        kpi("Bruto", dinero(global.bruto, oculto: ocultar))
+                        kpi("Neto", dinero(global.neto, oculto: ocultar))
                         kpi("Unidades", "\(rs.reduce(0) { $0 + $1.uds })")
-                        kpi("Mercados", "\(rs.count)")
                     }
+                    NavigationLink {
+                        PreciosCosteView()
+                    } label: {
+                        HStack {
+                            Image(systemName: "eurosign.circle")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Precios de coste").fontWeight(.semibold)
+                                Text(global.sinCoste == 0
+                                     ? "Neto = lo vendido menos lo que te costaron los materiales"
+                                     : "\(global.sinCoste) ventas sin precio de coste: el neto aún no las descuenta")
+                                    .font(.footnote).foregroundColor(global.sinCoste == 0 ? .suave : .teja)
+                                    .multilineTextAlignment(.leading)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundColor(.suave)
+                        }
+                        .foregroundColor(.tinta)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 16).fill(Color.tarjeta))
+                    }
+                    .buttonStyle(.plain)
 
                     Picker("Medir por", selection: $metrica) {
                         ForEach(Metrica.allCases) { Text($0.rawValue).tag($0) }
@@ -123,7 +148,7 @@ struct ResumenView: View {
                                         }
                                     }
                                     .frame(height: 10)
-                                    Text("\(m.uds) uds · \(Fmt.diaBonito(m.ultimo))").font(.footnote).foregroundColor(.suave)
+                                    Text("\(m.uds) uds · neto \(dinero(m.neto, oculto: ocultar)) · \(Fmt.diaBonito(m.ultimo))").font(.footnote).foregroundColor(.suave)
                                 }
                                 .padding(.vertical, 9).padding(.horizontal, 14)
                             }
@@ -195,7 +220,7 @@ struct ResumenView: View {
     private var podio: some View {
         let top: [FilaProducto] = Array(todasLasFilas
             .filter { $0.uds > 0 }
-            .sorted { metrica == .eur ? $0.total > $1.total : $0.uds > $1.uds }
+            .sorted { valor($0) > valor($1) }
             .prefix(3))
         let colores: [Color] = [.teja, .azul, .amarillo]
         let alturas: [CGFloat] = [120, 88, 64]
@@ -210,7 +235,7 @@ struct ResumenView: View {
                         .multilineTextAlignment(.center)
                         .lineLimit(2)
                         .minimumScaleFactor(0.8)
-                    Text(metrica == .eur ? dinero(f.total, oculto: ocultar) : "\(f.uds) uds")
+                    Text(metrica == .uds ? "\(f.uds) uds" : dinero(valor(f), oculto: ocultar))
                         .font(.caption.weight(.semibold))
                         .foregroundColor(.suave)
                     ZStack {
@@ -235,20 +260,20 @@ struct ResumenView: View {
         let anios = Array(Set(crono.map { String($0.primero.prefix(4)) })).sorted()
         let paleta: [Color] = [.azul, .amarillo, .teja, .rosa]
         let colores = anios.indices.map { paleta[$0 % paleta.count] }
-        let sinCifras = ocultar && metrica == .eur
+        let sinCifras = ocultar && metrica != .uds
         VStack(alignment: .leading, spacing: 8) {
             Text("Ordenados por fecha, del más antiguo al más reciente")
                 .font(.footnote).foregroundColor(.suave)
             Chart(crono) { m in
                 BarMark(
-                    x: .value(metrica.rawValue, metrica == .eur ? m.total : Double(m.uds)),
+                    x: .value(metrica.rawValue, valor(m)),
                     y: .value("Mercado", m.nombre)
                 )
                 .foregroundStyle(by: .value("Año", String(m.primero.prefix(4))))
                 .cornerRadius(4)
                 .annotation(position: .trailing) {
                     if !sinCifras {
-                        Text(metrica == .eur ? Fmt.eur(m.total) : "\(m.uds)")
+                        Text(metrica == .uds ? "\(m.uds)" : Fmt.eur(valor(m)))
                             .font(.caption2.weight(.semibold))
                             .foregroundColor(.suave)
                     }
@@ -258,6 +283,22 @@ struct ResumenView: View {
             .chartXAxis(sinCifras ? .hidden : .automatic)
             .chartLegend(position: .bottom)
             .frame(height: CGFloat(crono.count) * 34 + 50)
+        }
+    }
+
+    private func valor(_ f: FilaProducto) -> Double {
+        switch metrica {
+        case .eur: return f.total
+        case .neto: return f.neto
+        case .uds: return Double(f.uds)
+        }
+    }
+
+    private func valor(_ m: ResumenMercado) -> Double {
+        switch metrica {
+        case .eur: return m.total
+        case .neto: return m.neto
+        case .uds: return Double(m.uds)
         }
     }
 
@@ -297,7 +338,10 @@ struct DetalleMercado: View {
 
         List {
             Section {
-                LabeledContent("Total", value: dinero(mercado.total, oculto: ocultar))
+                let n = store.neto(vs)
+                LabeledContent("Bruto", value: dinero(mercado.total, oculto: ocultar))
+                LabeledContent("Coste de lo vendido", value: dinero(n.coste, oculto: ocultar))
+                LabeledContent("Neto", value: dinero(n.neto, oculto: ocultar)).fontWeight(.bold)
                 LabeledContent("Unidades", value: "\(mercado.uds)")
                 LabeledContent("Con tarjeta", value: dinero(tarjeta, oculto: ocultar))
             }

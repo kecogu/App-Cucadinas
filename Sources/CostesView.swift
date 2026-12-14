@@ -16,6 +16,16 @@ struct CostesView: View {
     var body: some View {
         List {
             Section {
+                NavigationLink {
+                    PreciosCosteView()
+                } label: {
+                    Label("Precios de coste guardados", systemImage: "eurosign.circle")
+                        .fontWeight(.semibold).foregroundColor(.tinta)
+                }
+            }
+            .listRowBackground(Color.tarjeta)
+
+            Section {
                 HStack {
                     Text("Margen de tela")
                     TextField("10", value: $merma, format: .number)
@@ -129,6 +139,7 @@ struct EditarPatron: View {
     @State private var extra = ""
     @State private var precio = ""
     @State private var piezaEditando: Pieza?
+    @State private var guardarCoste = true
 
     init(original: Patron) {
         self.original = original
@@ -155,6 +166,12 @@ struct EditarPatron: View {
                     Picker("Es el producto", selection: $p.producto) {
                         Text("Ninguno").tag("")
                         ForEach(store.productos) { pr in Text(pr.nombre).tag(pr.id) }
+                    }
+                    if let pr = store.producto(p.producto), pr.modelos.count > 1 {
+                        Picker("Modelo", selection: Binding(get: { p.modelo ?? "" }, set: { p.modelo = $0 })) {
+                            Text("Todos").tag("")
+                            ForEach(pr.modelos) { m in Text(m.nombre.isEmpty ? "sin modelo" : m.nombre).tag(m.id) }
+                        }
                     }
                 }
 
@@ -222,8 +239,15 @@ struct EditarPatron: View {
                         Text("\(c.incompletas) \(c.incompletas == 1 ? "pieza no tiene" : "piezas no tienen") medidas, o su material no tiene cantidad y precio. No \(c.incompletas == 1 ? "cuenta" : "cuentan") en el coste.")
                             .font(.footnote).foregroundColor(.teja)
                     }
+                    if !p.producto.isEmpty {
+                        Toggle("Guardar como precio de coste del producto", isOn: $guardarCoste)
+                    }
                 } header: {
                     Text("Resultado")
+                } footer: {
+                    if !p.producto.isEmpty && guardarCoste {
+                        Text("Al guardar, \(dinero(c.materiales + c.extra, oculto: ocultar)) (materiales y otros gastos, sin tu tiempo) quedará como coste de cada unidad para calcular tu facturación neta.")
+                    }
                 }
 
                 Section("Notas") {
@@ -238,7 +262,12 @@ struct EditarPatron: View {
                     Button("Guardar") {
                         var a = actual
                         a.nombre = a.nombre.trimmingCharacters(in: .whitespaces)
+                        if store.producto(a.producto)?.modelos.contains(where: { $0.id == a.modelo }) != true { a.modelo = nil }
                         store.guardarPatron(a)
+                        if guardarCoste && !a.producto.isEmpty {
+                            let r = Calculo(store: store, patron: a, merma: merma, hora: hora)
+                            store.ponerCoste(a.producto, a.modelo, ((r.materiales + r.extra) * 100).rounded() / 100)
+                        }
                         dismiss()
                     }
                     .disabled(p.nombre.trimmingCharacters(in: .whitespaces).isEmpty)
