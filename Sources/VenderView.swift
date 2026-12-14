@@ -3,6 +3,7 @@ import SwiftUI
 struct VenderView: View {
     @EnvironmentObject var store: Store
     @AppStorage("mercadoActual") private var actual: String = ""
+    @AppStorage("ocultarEuros") private var ocultar = false
     @State private var busqueda = ""
     @State private var vendiendo: Producto?
     @State private var eligiendoMercado = false
@@ -90,19 +91,25 @@ struct VenderView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Hoy, \(Fmt.diaBonito(hoy))").font(.footnote.weight(.bold)).opacity(0.9)
-                    Text(Fmt.eur(totalHoy)).font(.system(size: 44, weight: .semibold, design: .rounded))
+                    Text(dinero(totalHoy, oculto: ocultar)).font(.system(size: 44, weight: .semibold, design: .rounded))
                         .minimumScaleFactor(0.6).lineLimit(1)
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("Todo el mercado").font(.footnote.weight(.bold)).opacity(0.9)
-                    Text(Fmt.eur(total)).font(.system(size: 24, weight: .semibold, design: .rounded))
+                    Text(dinero(total, oculto: ocultar)).font(.system(size: 24, weight: .semibold, design: .rounded))
                     Text("\(uds) uds").font(.footnote.weight(.bold)).opacity(0.9)
                 }
             }
             HStack(spacing: 16) {
-                Text("Efectivo \(Fmt.eur(total - tarjeta))")
-                Text("Tarjeta \(Fmt.eur(tarjeta))")
+                Text("Efectivo \(dinero(total - tarjeta, oculto: ocultar))")
+                Text("Tarjeta \(dinero(tarjeta, oculto: ocultar))")
+                Spacer()
+                Button { ocultar.toggle() } label: {
+                    Image(systemName: ocultar ? "eye.slash" : "eye").font(.body.weight(.semibold))
+                }
+                .foregroundColor(.white)
+                .accessibilityLabel(ocultar ? "Mostrar importes" : "Ocultar importes")
             }
             .font(.footnote.weight(.bold))
         }
@@ -135,7 +142,7 @@ struct VenderView: View {
                                     .font(.footnote).foregroundColor(.suave)
                             }
                             Spacer()
-                            Text(Fmt.eur(v.total)).fontWeight(.bold).foregroundColor(.tinta)
+                            Text(dinero(v.total, oculto: ocultar)).fontWeight(.bold).foregroundColor(.tinta)
                             Button { aBorrar = v } label: {
                                 Image(systemName: "xmark").foregroundColor(.suave).frame(width: 40, height: 40)
                             }
