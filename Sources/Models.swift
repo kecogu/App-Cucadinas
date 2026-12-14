@@ -56,14 +56,36 @@ struct CompraMaterial: Codable, Identifiable, Hashable {
     }
 }
 
+struct Pieza: Codable, Identifiable, Hashable {
+    var id: String
+    var nombre: String       // delantero, asa, forro…
+    var material: String     // id de la compra de material
+    var largo: Double?       // cm
+    var ancho: Double?       // cm
+    var cantidad: Double?    // en la unidad del material (uds, g…)
+    var copias: Int          // cuántas veces se corta
+}
+
+struct Patron: Codable, Identifiable, Hashable {
+    var id: String
+    var nombre: String
+    var producto: String     // id del producto que se vende (opcional)
+    var piezas: [Pieza]
+    var minutos: Double?     // tiempo de trabajo
+    var extra: Double        // otros gastos (etiqueta, bolsa…)
+    var precio: Double?      // precio de venta; si falta se usa el del producto
+    var notas: String
+}
+
 struct Datos: Codable {
     var productos: [Producto]
     var mercados: [Mercado]
     var ventas: [Venta]
     var materiales: [CompraMaterial] = []
+    var patrones: [Patron] = []
 
-    init(productos: [Producto], mercados: [Mercado], ventas: [Venta], materiales: [CompraMaterial] = []) {
-        self.productos = productos; self.mercados = mercados; self.ventas = ventas; self.materiales = materiales
+    init(productos: [Producto], mercados: [Mercado], ventas: [Venta], materiales: [CompraMaterial] = [], patrones: [Patron] = []) {
+        self.productos = productos; self.mercados = mercados; self.ventas = ventas; self.materiales = materiales; self.patrones = patrones
     }
 
     // Las copias antiguas no tienen materiales: se leen igual.
@@ -73,6 +95,7 @@ struct Datos: Codable {
         mercados = try c.decode([Mercado].self, forKey: .mercados)
         ventas = try c.decode([Venta].self, forKey: .ventas)
         materiales = try c.decodeIfPresent([CompraMaterial].self, forKey: .materiales) ?? []
+        patrones = try c.decodeIfPresent([Patron].self, forKey: .patrones) ?? []
     }
 }
 
@@ -142,6 +165,7 @@ final class Store: ObservableObject {
     @Published var mercados: [Mercado] = []
     @Published var ventas: [Venta] = []
     @Published var materiales: [CompraMaterial] = []
+    @Published var patrones: [Patron] = []
     @Published var error: String?
 
     private var url: URL {
@@ -198,11 +222,12 @@ final class Store: ObservableObject {
         mercados = d.mercados
         ventas = d.ventas
         materiales = d.materiales
+        patrones = d.patrones
     }
 
     func guardar() {
         do {
-            let data = try JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas, materiales: materiales))
+            let data = try JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas, materiales: materiales, patrones: patrones))
             try data.write(to: url, options: .atomic)
         } catch {
             self.error = "No se pudieron guardar los datos: \(error.localizedDescription)"
@@ -212,7 +237,7 @@ final class Store: ObservableObject {
     // Copia de seguridad
     func exportarCopia() -> URL? {
         let f = FileManager.default.temporaryDirectory.appendingPathComponent("Cucadinas copia \(Fmt.hoy()).json")
-        guard let data = try? JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas, materiales: materiales)) else { return nil }
+        guard let data = try? JSONEncoder().encode(Datos(productos: productos, mercados: mercados, ventas: ventas, materiales: materiales, patrones: patrones)) else { return nil }
         try? data.write(to: f, options: .atomic)
         return f
     }
@@ -336,6 +361,41 @@ final class Store: ObservableObject {
     func borrarMaterial(_ t: CompraMaterial) {
         materiales.removeAll { $0.id == t.id }
         guardar()
+    }
+
+    func guardarPatron(_ p: Patron) {
+        var p = p
+        if p.id.isEmpty { p.id = UUID().uuidString }
+        if let i = patrones.firstIndex(where: { $0.id == p.id }) { patrones[i] = p } else { patrones.append(p) }
+        guardar()
+    }
+
+    func borrarPatron(_ p: Patron) {
+        patrones.removeAll { $0.id == p.id }
+        guardar()
+    }
+
+    func material(_ id: String) -> CompraMaterial? { materiales.first { $0.id == id } }
+
+    /// Coste de una pieza del patrón. `merma`: % extra de tela por desperdicio. nil si falta algún dato.
+    func coste(_ pz: Pieza, merma: Double) -> Double? {
+        guard let m = material(pz.material), let pu = m.precioUnidad else { return nil }
+        let n = Double(max(pz.copias, 1))
+        let f = 1 + max(merma, 0) / 100
+        if m.unidad == "m", let l = pz.largo, l > 0 {
+            if let a = pz.ancho, a > 0, let at = m.ancho, at > 0 {
+                // €/m dividido entre los cm² de un metro de tela (100 cm × ancho)
+                return pu * l * a * n * f / (100 * at)
+            }
+            return pu * l / 100 * n * f
+        }
+        if let c = pz.cantidad, c > 0 { return pu * c * n * (m.unidad == "m" ? f : 1) }
+        return nil
+    }
+
+    func precioVenta(_ p: Patron) -> Double? {
+        if let v = p.precio { return v }
+        return producto(p.producto)?.modelos.map(\.precio).min()
     }
 
     func nuevoIdProducto(_ nombre: String) -> String {
