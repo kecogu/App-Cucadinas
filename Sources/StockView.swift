@@ -31,11 +31,13 @@ struct StockView: View {
     @State private var restaurando = false
     @State private var confirmarRestaurar: URL?
     @State private var aviso: String?
+    @State private var verArchivados = false
 
     private var lista: [Producto] {
         let q = Fmt.slug(busqueda)
         let vacio = busqueda.trimmingCharacters(in: .whitespaces).isEmpty
         return store.productos.filter { p in
+            !p.estaArchivado &&
             (vacio || Fmt.slug(p.nombre + " " + p.modelos.map(\.nombre).joined(separator: " ")).contains(q))
             && (filtro == .todo || p.modelos.contains { filtro.cumple(store.quedan(p, $0)) })
         }
@@ -45,6 +47,20 @@ struct StockView: View {
         NavigationStack {
             List {
                 Section {
+                    NavigationLink {
+                        IdeasView()
+                    } label: {
+                        HStack {
+                            Label("Ideas de productos", systemImage: "lightbulb")
+                                .fontWeight(.semibold).foregroundColor(.tinta)
+                            Spacer()
+                            let n = store.ideas.filter { $0.estado == "Idea" || $0.estado == "Probando" }.count
+                            if n > 0 { Text("\(n)").foregroundColor(.suave) }
+                        }
+                    }
+                }
+                .listRowBackground(Color.tarjeta)
+                Section {
                     Picker("Filtro", selection: $filtro) {
                         ForEach(FiltroStock.allCases) { Text($0.rawValue).tag($0) }
                     }
@@ -52,6 +68,57 @@ struct StockView: View {
                     .listRowBackground(Color.clear)
                 }
                 ForEach(lista) { p in
+                    grupo(p)
+                }
+                let archivados = store.productos.filter(\.estaArchivado)
+                if !archivados.isEmpty {
+                    Section {
+                        DisclosureGroup(isExpanded: $verArchivados) {
+                            ForEach(archivados) { p in
+                                HStack {
+                                    Text(p.nombre).foregroundColor(.suave)
+                                    Spacer()
+                                    Button("Recuperar") { store.archivar(p.id, false) }
+                                        .buttonStyle(.bordered)
+                                        .font(.subheadline.weight(.bold))
+                                }
+                            }
+                        } label: {
+                            Label("Archivados (\(archivados.count))", systemImage: "archivebox")
+                                .foregroundColor(.tinta)
+                        }
+                    } footer: {
+                        Text("Los productos archivados no salen en Vender, pero sus ventas siguen contando en el Resumen.")
+                    }
+                    .listRowBackground(Color.tarjeta)
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Color.fondo.ignoresSafeArea())
+            .searchable(text: $busqueda, prompt: "Buscar en el stock")
+            .navigationTitle("Stock")
+            .toolbar { barra }
+            .sheet(item: $editando) { p in EditarProducto(original: p).environmentObject(store) }
+            .sheet(item: $fabricando) { p in FabricadasSheet(producto: p).environmentObject(store) }
+            .fileImporter(isPresented: $restaurando, allowedContentTypes: [.json]) { r in
+                if case .success(let u) = r { confirmarRestaurar = u }
+            }
+            .confirmationDialog("¿Restaurar esta copia?", isPresented: Binding(get: { confirmarRestaurar != nil }, set: { if !$0 { confirmarRestaurar = nil } }), titleVisibility: .visible) {
+                Button("Restaurar y reemplazar todo", role: .destructive) {
+                    if let u = confirmarRestaurar { aviso = store.restaurar(desde: u) ? "Copia restaurada." : "Ese archivo no es una copia de Cucadinas." }
+                    confirmarRestaurar = nil
+                }
+                Button("Cancelar", role: .cancel) { confirmarRestaurar = nil }
+            } message: {
+                Text("Se sustituirán todos los productos, mercados y ventas de la app por los de la copia.")
+            }
+            .alert(aviso ?? "", isPresented: Binding(get: { aviso != nil }, set: { if !$0 { aviso = nil } })) {
+                Button("Vale", role: .cancel) {}
+            }
+        }
+    }
+
+    private func grupo(_ p: Producto) -> some View {
                     DisclosureGroup {
                         ForEach(p.modelos.filter { filtro.cumple(store.quedan(p, $0)) }) { m in
                             HStack {
@@ -70,6 +137,9 @@ struct StockView: View {
                         HStack {
                             Button("Sumar fabricadas…") { fabricando = p }.buttonStyle(.bordered)
                             Spacer()
+                            Button { store.archivar(p.id, true) } label: { Image(systemName: "archivebox") }
+                                .buttonStyle(.bordered)
+                                .accessibilityLabel("Archivar \(p.nombre)")
                             Button("Editar") { editando = p }.buttonStyle(.bordered)
                         }
                         .font(.subheadline.weight(.bold))
@@ -90,13 +160,14 @@ struct StockView: View {
                         }
                     }
                     .listRowBackground(Color.tarjeta)
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(Color.fondo.ignoresSafeArea())
-            .searchable(text: $busqueda, prompt: "Buscar en el stock")
-            .navigationTitle("Stock")
-            .toolbar {
+                    .swipeActions {
+                        Button { store.archivar(p.id, true) } label: { Label("Archivar", systemImage: "archivebox") }
+                            .tint(.azul)
+                    }
+    }
+
+    @ToolbarContentBuilder
+    private var barra: some ToolbarContent {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Menu {
                         if let u = store.exportarCopia() {
@@ -115,25 +186,6 @@ struct StockView: View {
                                             modelos: [Modelo(id: "", nombre: "", precio: 0, stock: 0)])
                     } label: { Label("Producto", systemImage: "plus") }
                 }
-            }
-            .sheet(item: $editando) { p in EditarProducto(original: p).environmentObject(store) }
-            .sheet(item: $fabricando) { p in FabricadasSheet(producto: p).environmentObject(store) }
-            .fileImporter(isPresented: $restaurando, allowedContentTypes: [.json]) { r in
-                if case .success(let u) = r { confirmarRestaurar = u }
-            }
-            .confirmationDialog("¿Restaurar esta copia?", isPresented: Binding(get: { confirmarRestaurar != nil }, set: { if !$0 { confirmarRestaurar = nil } }), titleVisibility: .visible) {
-                Button("Restaurar y reemplazar todo", role: .destructive) {
-                    if let u = confirmarRestaurar { aviso = store.restaurar(desde: u) ? "Copia restaurada." : "Ese archivo no es una copia de Cucadinas." }
-                    confirmarRestaurar = nil
-                }
-                Button("Cancelar", role: .cancel) { confirmarRestaurar = nil }
-            } message: {
-                Text("Se sustituirán todos los productos, mercados y ventas de la app por los de la copia.")
-            }
-            .alert(aviso ?? "", isPresented: Binding(get: { aviso != nil }, set: { if !$0 { aviso = nil } })) {
-                Button("Vale", role: .cancel) {}
-            }
-        }
     }
 }
 
